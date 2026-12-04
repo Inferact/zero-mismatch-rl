@@ -123,6 +123,12 @@ register_model(
 
 
 register_model(
+    "qwen4",
+    package="megatron.lite.model.qwen4",
+    hf_model_types=["qwen4_moe", "qwen4_moe_text"],
+)
+
+register_model(
     "nemotron_h",
     package="megatron.lite.model.nemotron_h",
     hf_model_types=["nemotron_h"],
