@@ -316,6 +316,16 @@ class MambaHybridModelState(DefaultModelState):
                 for group_idx, builder in aligned_index_builders:
                     builder.mamba_aligned_state_indices = all_group_indices[group_idx]
 
+        import vllm.envs as _vllm_envs
+        if _vllm_envs.VLLM_BATCH_INVARIANT:
+            for _group_list in attn_groups:
+                for _group in _group_list:
+                    _b = _group.get_metadata_builder(0)
+                    if hasattr(_b, "bi_req_idx_mapping"):
+                        _b.bi_req_idx_mapping = (
+                            None if for_capture else input_batch.idx_mapping
+                        )
+
         mamba_attn_metadata = MambaHybridAttnMetadata(
             is_prefilling=is_prefilling,
             num_accepted_tokens=num_accepted_tokens,
