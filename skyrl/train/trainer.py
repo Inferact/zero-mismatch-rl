@@ -1448,6 +1448,40 @@ class RayPPOTrainer:
             # response dropped by overlong filtering) leaves logprobs_diff empty, and .max()/.min()
             # on a 0-element tensor raises. Skip the diagnostic metrics in that case.
             if logprobs_diff.numel() > 0:
+                _mask = training_input["loss_mask"] > 0
+                _r_lp = training_input["rollout_logprobs"][_mask].to(torch.float32).contiguous()
+                _t_lp = action_log_probs[_mask].to(torch.float32).contiguous()
+                _bit_mm = int((_r_lp.view(torch.int32) != _t_lp.view(torch.int32)).sum().item())
+                _n_tok = int(_r_lp.numel())
+                if _bit_mm > 0:
+                    _r_all = training_input["rollout_logprobs"].to(torch.float32)
+                    _t_all = action_log_probs.to(torch.float32)
+                    _lm_all = training_input["loss_mask"] > 0
+                    _am_all = training_input["attention_mask"]
+                    _seq_all = training_input["sequences"]
+                    for _bi in range(_r_all.shape[0]):
+                        _m_i = _lm_all[_bi]
+                        _ri = _r_all[_bi][_m_i].contiguous()
+                        _ti = _t_all[_bi][_m_i].contiguous()
+                        _mm_i = (_ri.view(torch.int32) != _ti.view(torch.int32))
+                        _cnt = int(_mm_i.sum().item())
+                        if _cnt > 0:
+                            _idxs = torch.nonzero(_mm_i, as_tuple=False).squeeze(-1)[:8].tolist()
+                            _diffs = [round(float((_ri[j] - _ti[j]).abs().item()), 6) for j in _idxs]
+                            _rvals = [round(float(_ri[j].item()), 6) for j in _idxs[:4]]
+                            _tvals = [round(float(_ti[j].item()), 6) for j in _idxs[:4]]
+                            _valid_len = int((_am_all[_bi] > 0).sum().item())
+                            _resp_len = int(_m_i.sum().item())
+                            _pad_first_tok = int(_seq_all[_bi, 0].item())
+                            _vcols = torch.nonzero(_am_all[_bi] > 0, as_tuple=False).squeeze(-1)
+                            _vtoks = _seq_all[_bi, _vcols].tolist()
+                            _fpos = (_valid_len - _resp_len) + _idxs[0]
+                            _win = _vtoks[max(0, _fpos - 4) : _fpos + 4]
+                            logger.warning(
+                                f"[BI_DIAG] seq={_bi} mm={_cnt}/{_resp_len} valid_len={_valid_len} "
+                                f"prompt_len={_valid_len - _resp_len} first_idxs={_idxs} "
+                                f"abs_diffs={_diffs} r={_rvals} t={_tvals} tok_win={_win}"
+                            )
                 logprobs_diff_max = logprobs_diff.max().item()
                 logprobs_diff_min = logprobs_diff.min().item()
                 logprobs_diff_mean = logprobs_diff.mean().item()
@@ -1458,6 +1492,8 @@ class RayPPOTrainer:
                         "policy/rollout_train_logprobs_abs_diff_min": logprobs_diff_min,
                         "policy/rollout_train_logprobs_abs_diff_mean": logprobs_diff_mean,
                         "policy/rollout_train_logprobs_abs_diff_std": logprobs_diff_std,
+                        "policy/rollout_train_logprobs_bit_mismatch": _bit_mm,
+                        "policy/rollout_train_logprobs_n_tokens": _n_tok,
                     }
                 )
         return training_input

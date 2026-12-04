@@ -17,7 +17,7 @@ from loguru import logger
 from packaging import version
 from torch import distributed as dist
 from torch import optim
-from transformers.trainer import get_scheduler
+from transformers.optimization import get_scheduler
 
 from skyrl.backends.skyrl_train.distributed.fsdp_utils import (
     CPUOffloadPolicy,
@@ -203,14 +203,26 @@ class FSDPStrategy(DistributedStrategy):
         # Setup mixed precision
         mixed_precision_config = getattr(self.fsdp_config, "mixed_precision", None)
         if mixed_precision_config is not None:
-            param_dtype = PrecisionType.to_dtype(mixed_precision_config.param_dtype)
-            reduce_dtype = PrecisionType.to_dtype(mixed_precision_config.reduce_dtype)
+            param_dtype = (
+                None
+                if mixed_precision_config.param_dtype is None
+                else PrecisionType.to_dtype(mixed_precision_config.param_dtype)
+            )
+            reduce_dtype = (
+                None
+                if mixed_precision_config.reduce_dtype is None
+                else PrecisionType.to_dtype(mixed_precision_config.reduce_dtype)
+            )
         else:
             param_dtype = torch.bfloat16
             reduce_dtype = torch.float32
 
         assert CPUOffloadPolicy is not None, "PyTorch version >= 2.4 is required for using fully_shard API (FSDP2)"
-        mp_policy = MixedPrecisionPolicy(param_dtype=param_dtype, reduce_dtype=reduce_dtype, cast_forward_inputs=True)
+        mp_policy = MixedPrecisionPolicy(
+            param_dtype=param_dtype,
+            reduce_dtype=reduce_dtype,
+            cast_forward_inputs=(param_dtype is not None),
+        )
 
         cpu_offload = CPUOffloadPolicy(pin_memory=True) if self.fsdp_config.cpu_offload else None
 

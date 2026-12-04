@@ -406,6 +406,10 @@ def _validate_draft_weight_sync_cfg(cfg: SkyRLTrainConfig):
     spec = ie_cfg.speculative_config
     if spec is None:
         return
+    if cfg.trainer.strategy == "mlite":
+        # mLite supports serving vLLM with frozen MTP3 drafter; rejection sampling guarantees
+        # exact target distribution & 0-bit logprob parity without syncing draft weights.
+        return
     if cfg.trainer.strategy != "megatron":
         raise ValueError(
             f"speculative_config={spec} syncs the drafter from the policy's MTP head, which requires "
@@ -1241,7 +1245,9 @@ def prepare_runtime_environment(cfg: SkyRLTrainConfig) -> dict[str, str]:
     # and fixed in NCCL (https://github.com/vllm-project/vllm/pull/24141, https://github.com/NVIDIA/nccl/issues/1234), but empirically seeing OOMs for
     # that previously ran successfully, so keeping this to maintain backwards compatibility.
     if cfg.generator.inference_engine.weight_sync_backend == "nccl":
-        env_vars["NCCL_CUMEM_ENABLE"] = "0"
+        # Respect explicit NCCL_CUMEM_ENABLE=1 (required on GB200 MNNVL / NCCL 2.31+
+        # multi-node weight sync, where forcing 0 with IB enabled hangs ncclCommInitRank).
+        env_vars["NCCL_CUMEM_ENABLE"] = os.environ.get("NCCL_CUMEM_ENABLE", "0")
 
     if cfg.trainer.strategy == "megatron":
         # this is needed for megatron-core >= 0.15.0, which requires devices to be visible while importing megatron.core
@@ -1361,6 +1367,19 @@ def prepare_runtime_environment(cfg: SkyRLTrainConfig) -> dict[str, str]:
         logger.info(f"Exporting `LD_LIBRARY_PATH` to ray runtime env: {os.environ['LD_LIBRARY_PATH']}")
         env_vars["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
 
+    for _k in (
+        "VLLM_BATCH_INVARIANT",
+        "WANDB_MODE",
+        "TORCH_COMPILE_CACHE_DIR",
+        "VLLM_CACHE_ROOT",
+        "TRITON_CACHE_DIR",
+        "FLASHINFER_WORKSPACE_BASE",
+        "HF_MODULES_CACHE",
+        "HF_HOME",
+    ):
+        if _k in os.environ:
+            env_vars[_k] = os.environ[_k]
+
     if SKYRL_PYTHONPATH_EXPORT:
         # allow pythonpath to be updated as a fall back for deps that are not shipped with UV
         # not recommended since it can cause unexpected conflicts with UV packages,
@@ -1408,6 +1427,10 @@ def prepare_runtime_environment(cfg: SkyRLTrainConfig) -> dict[str, str]:
         "TORCH_SHOW_CPP_STACKTRACES",
         "TORCH_USE_CUDA_DSA",
         "NCCL_DEBUG",
+        "NCCL_SOCKET_IFNAME",
+        "GLOO_SOCKET_IFNAME",
+        "NCCL_MNNVL_ENABLE",
+        "NCCL_NVLS_ENABLE",
     ):
         if value := os.environ.get(var_name):
             logged_value = "[REDACTED]" if var_name == "HF_TOKEN" else value

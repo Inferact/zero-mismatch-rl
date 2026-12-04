@@ -271,6 +271,12 @@ class BasePPOExp:
                 PolicyWorker,
                 RefWorker,
             )
+        elif self.cfg.trainer.strategy == "mlite":
+            from skyrl.backends.skyrl_train.workers.mlite.mlite_worker import (
+                CriticWorker,
+                PolicyWorker,
+                RefWorker,
+            )
         else:
             raise ValueError(f"Unknown strategy type: {self.cfg.trainer.strategy}")
 
