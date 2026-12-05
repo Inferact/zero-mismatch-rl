@@ -1538,6 +1538,14 @@ def init_batch_invariance():
         resolve_tuned_matmul_configs()
         override_envs_for_invariance()
         enable_batch_invariant_mode()
+        if current_platform.is_rocm():
+            # gfx950: M-bucketed GEMM tiles with one pinned MFMA instruction and
+            # no FMA contraction; bits equal the default tile. No-op elsewhere.
+            from vllm.model_executor.determinism.bi_linear_rocm import (
+                install_gfx950_tiles,
+            )
+
+            install_gfx950_tiles()
 
         # Disable TF32 for batch invariance - it causes non-deterministic rounding
         torch.backends.cuda.matmul.fp32_precision = "ieee"

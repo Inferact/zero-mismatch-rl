@@ -961,6 +961,15 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
         # Triton plans each decode step in one layer per cache group.
         self._plans_replayssm_decode = True
 
+        # ROCm batch-invariant path: one FP32 recurrent kernel for prefill,
+        # decode and MTP verify (replaces the AITER/FlyDSL/FLA-chunk paths).
+        if envs.VLLM_BATCH_INVARIANT and current_platform.is_rocm():
+            from vllm.model_executor.layers.mamba.gdn.qwen_gdn_bi_rocm import (
+                setup_layer,
+            )
+
+            setup_layer(self)
+
         self._use_bi_chunk_gdn = (
             envs.VLLM_BATCH_INVARIANT
             and current_platform.is_device_capability_family(100)
@@ -1942,6 +1951,12 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
             core_attn_out: Pre-allocated output buffer for attention results.
 
         """
+        if getattr(self, "_gdn_bi_rocm", False):
+            from vllm.model_executor.layers.mamba.gdn.qwen_gdn_bi_rocm import (
+                forward_core_bi,
+            )
+
+            return forward_core_bi(self, qkvz, ba, z_out, core_attn_out)
         assert (z_out is None) == self.use_aiter_fused_gdn_decode
         forward_context = get_forward_context()
         attn_metadata_raw = forward_context.attn_metadata
