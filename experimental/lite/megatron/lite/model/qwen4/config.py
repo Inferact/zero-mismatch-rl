@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import os
+import shutil
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 
@@ -62,6 +64,8 @@ class Qwen4Config:
     bos_token_id: int = 248044
     eos_token_id: int = 248044
     pad_token_id: int | None = None
+    # Source checkpoint dir (not model math); lets save_pretrained write its config.json.
+    name_or_path: str = field(default="", compare=False, repr=False)
 
     @property
     def hyper_hidden_size(self) -> int:
@@ -70,6 +74,24 @@ class Qwen4Config:
     @property
     def block_topk(self) -> int:
         return self.indexer_budget // self.indexer_compress_ratio
+
+    def to_dict(self) -> dict:
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+    def save_pretrained(self, save_directory: str | os.PathLike, **kwargs) -> None:
+        """HF-style config save used by trainer checkpoint/export hooks.
+
+        Copies the source config.json unchanged when known, so the saved model reloads
+        in vLLM / AutoConfig; otherwise writes this dataclass as JSON."""
+        os.makedirs(save_directory, exist_ok=True)
+        dst = Path(save_directory) / "config.json"
+        src = Path(self.name_or_path) / "config.json" if self.name_or_path else None
+        if src is not None and src.is_file():
+            if not (dst.exists() and os.path.samefile(src, dst)):
+                shutil.copyfile(src, dst)
+        else:
+            with open(dst, "w", encoding="utf-8") as f:
+                json.dump({"model_type": "qwen4_mlite", **self.to_dict()}, f, indent=2, default=list)
 
     @classmethod
     def from_hf_dir(cls, model_dir: str | Path) -> "Qwen4Config":
@@ -124,4 +146,5 @@ class Qwen4Config:
             bos_token_id=int(tc.get("bos_token_id", 248044)),
             eos_token_id=int(tc.get("eos_token_id", 248044)),
             pad_token_id=tc.get("pad_token_id"),
+            name_or_path=str(model_dir),
         )
