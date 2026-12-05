@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import os
 import shutil
@@ -30,7 +31,7 @@ from skyrl.backends.skyrl_train.training_batch import (
     TrainingInputBatch,
     pad_training_input_batch,
 )
-from skyrl.backends.skyrl_train.utils import ppo_utils
+from skyrl.backends.skyrl_train.utils import ckpt_safe, ppo_utils
 from skyrl.backends.skyrl_train.utils.io import io
 from skyrl.backends.skyrl_train.utils.loss_normalization import (
     MinibatchLossNormalization,
@@ -1776,13 +1777,15 @@ class RayPPOTrainer:
 
         # Save dataloader state
         dataloader_save_path = os.path.join(global_step_folder, "data.pt")
-        try:
-            dataloader_state_dict = self.train_dataloader.state_dict()
+        local = not io.is_cloud_path(global_step_folder)
+        # A failure here is fatal: the latest-step marker must never point at a partial checkpoint.
+        dataloader_state_dict = self.train_dataloader.state_dict()
+        if local:
+            ckpt_safe.atomic_torch_save(dataloader_state_dict, dataloader_save_path)
+        else:
             with io.open_file(dataloader_save_path, "wb") as f:
                 torch.save(dataloader_state_dict, f)
-            logger.info(f"Saved dataloader state to {dataloader_save_path}")
-        except Exception as e:
-            logger.warning(f"Failed to save dataloader state: {e}")
+        logger.info(f"Saved dataloader state to {dataloader_save_path}")
 
         # Save additional trainer state
         trainer_state = {
@@ -1790,14 +1793,25 @@ class RayPPOTrainer:
             "config": asdict(self.cfg),
         }
         trainer_state_path = os.path.join(global_step_folder, "trainer_state.pt")
-        with io.open_file(trainer_state_path, "wb") as f:
-            torch.save(trainer_state, f)
+        if local:
+            ckpt_safe.atomic_torch_save(trainer_state, trainer_state_path)
+        else:
+            with io.open_file(trainer_state_path, "wb") as f:
+                torch.save(trainer_state, f)
         logger.info(f"Saved trainer state to {trainer_state_path}")
 
         # Atomic tracking - write this last after all saves succeed
         latest_checkpoint_file = os.path.join(self.cfg.trainer.ckpt_path, "latest_ckpt_global_step.txt")
-        with io.open_file(latest_checkpoint_file, "w") as f:
-            f.write(str(self.global_step))
+        if local:
+            # Verify every rank's shards, the HF config, data.pt and trainer_state.pt first.
+            models = ("policy", "critic") if self.has_critic else ("policy",)
+            verified = ckpt_safe.verify_global_step(global_step_folder, models)
+            logger.info(f"Verified checkpoint global_step_{self.global_step}: " + json.dumps(
+                {m: {"world_size": v["world_size"], "sizes": v["ranks"]} for m, v in verified.items()}))
+            ckpt_safe.atomic_write_text(latest_checkpoint_file, str(self.global_step))
+        else:
+            with io.open_file(latest_checkpoint_file, "w") as f:
+                f.write(str(self.global_step))
 
         logger.info(f"Successfully saved checkpoint for global_step_{self.global_step} to: {global_step_folder}")
 

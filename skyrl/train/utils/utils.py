@@ -867,6 +867,8 @@ def validate_generator_cfg(cfg: SkyRLTrainConfig):
                 f"got {cfg.generator.sampling_params.logprobs}"
             )
 
+    _validate_batch_invariant_sampling(cfg)
+
     if cfg.trainer.strategy == "megatron":
         validate_megatron_cfg(cfg)
     validate_optimizer_offload_to_disk_cfg(cfg)
@@ -885,6 +887,29 @@ def validate_generator_cfg(cfg: SkyRLTrainConfig):
     # the inference-only serve entrypoint).
     validate_inference_engine_cfg(cfg)
     _validate_vlm_lora_cfg(cfg)
+
+
+def _validate_batch_invariant_sampling(cfg: SkyRLTrainConfig):
+    """With VLLM_BATCH_INVARIANT=1, rollout logprobs (processed_logprobs) must equal the trainer's
+    log-softmax bitwise. That only holds if sampling leaves the distribution unchanged: T=1, top_p=1,
+    top_k off, min_p=0, no penalties, min_tokens=0. Checks the exact per-request vLLM params."""
+    if os.environ.get("VLLM_BATCH_INVARIANT") != "1" or cfg.generator.sampling_params.logprobs is None:
+        return
+    from skyrl.backends.skyrl_train.inference_servers.engine_utils import get_sampling_params_for_backend
+
+    sp = get_sampling_params_for_backend(cfg.generator.inference_engine.backend, cfg.generator.sampling_params)
+    neutral = {"temperature": 1.0, "top_p": 1.0, "min_p": 0.0, "min_tokens": 0}
+    bad = {k: sp.get(k) for k, v in neutral.items() if sp.get(k, v) != v}
+    if sp.get("top_k", -1) not in (-1, 0, None):
+        bad["top_k"] = sp["top_k"]
+    for k in ("repetition_penalty", "frequency_penalty", "presence_penalty"):
+        if sp.get(k) not in (None, 0, 0.0, 1, 1.0):
+            bad[k] = sp[k]
+    if bad:
+        raise ValueError(
+            "VLLM_BATCH_INVARIANT=1 needs sampling that leaves the distribution unchanged, so rollout "
+            f"logprobs match the trainer bitwise; got {bad}"
+        )
 
 
 def _validate_vlm_lora_cfg(cfg: SkyRLTrainConfig):
