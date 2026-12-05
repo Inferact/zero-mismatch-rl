@@ -741,7 +741,11 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
         bi_non_spec_req_idx: torch.Tensor | None = None
         bi_non_spec_start_pos: torch.Tensor | None = None
         import vllm.envs as _gdn_envs
-        if _gdn_envs.VLLM_BATCH_INVARIANT:
+        from vllm.platforms import current_platform as _gdn_platform
+
+        # Consumed only by the CUDA chunked BI GDN path; the ROCm BI path does
+        # not read it, so skip the per-step work there.
+        if _gdn_envs.VLLM_BATCH_INVARIANT and not _gdn_platform.is_rocm():
             _dev = query_start_loc.device
             _qlen_all = query_start_loc[1 : batch_size + 1] - query_start_loc[:batch_size]
             _sp_all = (m.seq_lens[:batch_size] - _qlen_all).to(torch.int32)
