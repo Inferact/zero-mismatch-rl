@@ -1287,3 +1287,18 @@ def chunked_vllm_logprobs(
     logprobs = torch.cat(lp_chunks, dim=0)
     entropy = torch.cat(ent_chunks, dim=0) if compute_entropy else None
     return logprobs, entropy
+
+
+# ROCm: same signatures, AMD batch-invariant kernels (see vllm_ops_amd.py).
+if torch.version.hip is not None:
+    from .vllm_ops_amd import (  # noqa: E402,F401,F811
+        chunked_vllm_logprobs,
+        gdn_op,
+        hc_combine_and_mix_moe_op,
+        hc_combine_and_mix_tensor_op,
+        hc_combine_op,
+        hc_mix_op,
+        moe_op,
+        ple_op,
+        qsa_op,
+    )
