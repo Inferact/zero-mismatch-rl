@@ -35,6 +35,7 @@ from skyrl.backends.skyrl_train.distributed.fsdp_utils import (
 )
 from skyrl.backends.skyrl_train.distributed.strategy import DistributedStrategy
 from skyrl.backends.skyrl_train.distributed.utils import ModelOrModelOptimPair
+from skyrl.backends.skyrl_train.utils import ckpt_safe
 from skyrl.backends.skyrl_train.utils.io import io
 from skyrl.backends.skyrl_train.workers.model_wrapper import HFModelWrapper
 from skyrl.train.config import FSDPConfig, ModelConfig, OptimizerConfig
@@ -410,16 +411,24 @@ class FSDPStrategy(DistributedStrategy):
                 # FSDP2 state_dict returns DTensors directly; no state_dict_type context needed.
                 model_state_dict = save_model.state_dict()
                 self.print(f"[rank-{rank}]: Saving model to {model_path}")
-                with io.open_file(model_path, "wb") as f:
-                    torch.save(model_state_dict, f)
+                local = not io.is_cloud_path(model_path)
+                sizes = {}
+                if local:
+                    sizes["model"] = ckpt_safe.atomic_torch_save(model_state_dict, model_path)
+                else:
+                    with io.open_file(model_path, "wb") as f:
+                        torch.save(model_state_dict, f)
 
                 # Get and save optimizer state dict if optimizer is provided
                 optimizer_state_dict = {}
                 if optimizer is not None:
                     optimizer_state_dict = optimizer.state_dict()
                 self.print(f"[rank-{rank}]: Saving optim to {optim_path}")
-                with io.open_file(optim_path, "wb") as f:
-                    torch.save(optimizer_state_dict, f)
+                if local:
+                    sizes["optim"] = ckpt_safe.atomic_torch_save(optimizer_state_dict, optim_path)
+                else:
+                    with io.open_file(optim_path, "wb") as f:
+                        torch.save(optimizer_state_dict, f)
 
                 # Get scheduler state dict if scheduler is provided
                 lr_scheduler_state_dict = {}
@@ -439,11 +448,19 @@ class FSDPStrategy(DistributedStrategy):
 
                 # Save extra state
                 self.print(f"[rank-{rank}]: Saving extra_state to {extra_path}")
-                with io.open_file(extra_path, "wb") as f:
-                    torch.save(extra_state_dict, f)
+                if local:
+                    sizes["extra_state"] = ckpt_safe.atomic_torch_save(extra_state_dict, extra_path)
+                    ckpt_safe.write_rank_done(work_dir, world_size, rank, sizes)
+                else:
+                    with io.open_file(extra_path, "wb") as f:
+                        torch.save(extra_state_dict, f)
 
                 # Garbage collect temporary buffers from materializing the state dicts
                 gc.collect()
+
+            # Every rank has finished its shards before rank 0 saves the HF config, so a rank-0
+            # failure there cannot leave other ranks' shards half-written.
+            dist.barrier()
 
             if self.is_rank_0():
                 config_save_model = self._unwrap_model(model)
@@ -452,8 +469,12 @@ class FSDPStrategy(DistributedStrategy):
 
                 # Also save runtime FSDP config
                 fsdp_config_path = os.path.join(work_dir, "fsdp_config.json")
-                with io.open_file(fsdp_config_path, "w") as f:
-                    json.dump({"fsdp_strategy": self.fsdp_strategy, "world_size": self.world_size}, f, indent=4)
+                fsdp_config = json.dumps({"fsdp_strategy": self.fsdp_strategy, "world_size": self.world_size}, indent=4)
+                if not io.is_cloud_path(fsdp_config_path):
+                    ckpt_safe.atomic_write_text(fsdp_config_path, fsdp_config)
+                else:
+                    with io.open_file(fsdp_config_path, "w") as f:
+                        f.write(fsdp_config)
 
         # Save LoRA adapters if using LoRA
         if self.is_lora and hasattr(save_model, "peft_config"):

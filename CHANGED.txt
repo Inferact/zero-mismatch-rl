@@ -1,6 +1,17 @@
+examples/train/qwen4_rocm/README.md
+examples/train/qwen4_rocm/reload_gate.py
+examples/train/qwen4_rocm/run_dapo_qwen4_rocm.sh
 skyrl/__init__.py
 skyrl/backends/skyrl_train/distributed/fsdp_strategy.py
+skyrl/backends/skyrl_train/inference_servers/common.py
 skyrl/backends/skyrl_train/inference_servers/engine_utils.py
+skyrl/backends/skyrl_train/inference_servers/remote_inference_client.py
+skyrl/backends/skyrl_train/inference_servers/vllm_router.py
+skyrl/backends/skyrl_train/patches/vllm/patch_glm5next_lora_packing.py
+skyrl/backends/skyrl_train/patches/vllm/patch_model_runner_registry.py
+skyrl/backends/skyrl_train/patches/vllm/patch_pp_kv_cache_projection.py
+skyrl/backends/skyrl_train/utils/ckpt_safe.py
+skyrl/backends/skyrl_train/weight_sync/delta/engine.py
 skyrl/backends/skyrl_train/workers/mlite/__init__.py
 skyrl/backends/skyrl_train/workers/mlite/mlite_worker.py
 skyrl/backends/skyrl_train/workers/model_wrapper.py
