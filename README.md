@@ -117,6 +117,7 @@ invariance there.
 | Nemotron | [`vllm/nemotron`](../../tree/vllm/nemotron) ([changes](../../commit/vllm/nemotron)) | [`megatron/nemotron`](../../tree/megatron/nemotron) ([changes](../../commit/megatron/nemotron)) | [`verl/nemotron`](../../tree/verl/nemotron) ([changes](../../commit/verl/nemotron)) | [`uni-agent/nemotron`](../../tree/uni-agent/nemotron) ([changes](../../commit/uni-agent/nemotron)) |
 | Kimi-K3.1 | [`vllm/kimi-k3.1`](../../tree/vllm/kimi-k3.1) | [`megatron/kimi-k3.1`](../../tree/megatron/kimi-k3.1) | [`verl/kimi-k3.1`](../../tree/verl/kimi-k3.1) | — |
 | Qwen4-35B-A3B | [`vllm/qwen4-35b-a3b`](../../tree/vllm/qwen4-35b-a3b) ([changes](../../commit/vllm/qwen4-35b-a3b)) | [`megatron/qwen4-35b-a3b`](../../tree/megatron/qwen4-35b-a3b) ([changes](../../commit/megatron/qwen4-35b-a3b)) | — | [`skyrl/qwen4-35b-a3b`](../../tree/skyrl/qwen4-35b-a3b) ([changes](../../commit/skyrl/qwen4-35b-a3b)) |
+| Qwen4-35B-A3B (ROCm, [results](cases/qwen4-35b-a3b/rocm.md)) | [`vllm/qwen4-35b-a3b-rocm`](../../tree/vllm/qwen4-35b-a3b-rocm) ([changes](../../commit/vllm/qwen4-35b-a3b-rocm)) | [`megatron/qwen4-35b-a3b-rocm`](../../tree/megatron/qwen4-35b-a3b-rocm) ([changes](../../commit/megatron/qwen4-35b-a3b-rocm)) | — | [`skyrl/qwen4-35b-a3b-rocm`](../../tree/skyrl/qwen4-35b-a3b-rocm) ([changes](../../commit/skyrl/qwen4-35b-a3b-rocm)) |
 
 Clone only the branch you need; code branches contain full framework trees:
 

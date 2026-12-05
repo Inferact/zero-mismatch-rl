@@ -44,3 +44,5 @@ For contexts beyond `2,048` tokens (`block_topk=512 × compress_ratio=4`), each 
 - SkyRL: [`skyrl/qwen4-35b-a3b`](../../tree/skyrl/qwen4-35b-a3b) ([changes](../../commit/skyrl/qwen4-35b-a3b))
 
 See [`recipe.md`](recipe.md) for serving flags and the full SkyRL DAPO training configuration.
+
+AMD MI355X (ROCm): see [`rocm.md`](rocm.md) for the ROCm results, the per-component kernel changes and the `-rocm` code branches.
