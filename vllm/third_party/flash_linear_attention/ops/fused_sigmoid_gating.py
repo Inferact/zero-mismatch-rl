@@ -247,6 +247,7 @@ def fused_sigmoid_gating_delta_rule_update(
         and K == 128
         and V == 128
         and q.is_cuda
+        and torch.version.hip is None  # CUDA-only kernel; ROCm has its own BI GDN path
         and q.dtype == torch.bfloat16
         and k.dtype == torch.bfloat16
         and v.dtype == torch.bfloat16
