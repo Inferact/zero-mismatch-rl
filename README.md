@@ -40,6 +40,7 @@ training-step throughput of synchronous training.
 | Sparse attention | [DeepSeek-V4.1-Flash](cases/deepseek-v4.1-flash/README.md) | ✅ Supported | Megatron-LM (mLite) + verl | 84 DAPO steps, KL = 0 at every step; SWE-bench Pro agentic RL, 20 steps at 32K and 10 at 128K, 0 mismatch (64 GB200) | 2.3–7.2% longer RL rollout step |
 | Linear attention (hybrid) | [Nemotron-3.5-Lightning-30B-A3B](cases/nemotron/README.md) | ✅ Supported | Megatron-LM (mLite) + verl + uni-agent | SWE-bench Pro agentic RL, KL = 0 at every step (8 GB200 nodes per run) | 12.5% lower RL rollout throughput |
 | Linear attention (hybrid) + sparse attention | [Kimi-K3.1](cases/kimi-k3.1/README.md) | ✅ Supported | Megatron-LM (mLite) + verl | 100 DAPO steps with LoRA, 0 mismatch at every step; AIME 24/25/26 mean@8 0.451 → 0.664 (16 GB300) | 17% longer RL rollout phase |
+| Linear attention (hybrid) + sparse attention | [Qwen4-35B-A3B](cases/qwen4-35b-a3b/README.md) | ✅ Supported | Megatron-LM (mLite) + SkyRL | 10 DAPO steps (`0 / 682,536` bit mismatches, NVFP4 KV + FP8 indexer + MTP3 + prefix cache + CUDA graphs all on), AIME-2024 pass@4 90.0% → 93.3% (8 GB200) | 7.3% lower RL rollout throughput (`c=32`, 512+2K) |
 
 Rollout is vLLM for every model.
 
@@ -66,15 +67,22 @@ the aligned rollout path, not just of one flag.
   serving with LoRA active, output throughput is 9.7% lower (1543 vs 1708
   tok/s). Measurement is still in progress
   ([details](cases/kimi-k3.1/README.md#bi-rollout-cost)).
+- Qwen4-35B-A3B: paired single-GB200 serving throughput on RL rollout prompts
+  (512 in / 2048 out), same container and recipe (BF16 weights, NVFP4 KV, FP8
+  indexer, MTP-3, prefix caching, CUDA graphs) with only `VLLM_BATCH_INVARIANT`
+  switched: `6,321.7` vs `6,821.3 tok/s` at `c=32` (`92.7%`, 7.3% lower) and
+  `8,894.0` vs `9,965.8 tok/s` at `c=64` (`89.2%`, 10.8% lower); end-to-end
+  8×GB200 RL step time is at parity (`88.5 s` vs `91.3 s`)
+  ([details](cases/qwen4-35b-a3b/README.md#bi-rollout-cost)).
 
 ### Key features
 
-| Dimension | DeepSeek-V4-Flash | DeepSeek-V4.1-Flash | Nemotron | Kimi-K3.1 |
-|---|---|---|---|---|
-| Attention | Sparse MLA + indexer | Sparse MLA + indexer, sliding window | Mamba-2 (decode replays the prefill chunk math) + fixed-split attention | KDA linear attention (decode computes its row of the chunk-form expression from the chunk entry state) + sparse MLA with stable top-k |
-| MoE | FP8, DeepGEMM, fixed-order sum | MXFP4 experts, MegaMoE, rank-ordered EP combine | NVFP4 (W4A16) experts, fixed slot order | MXFP4 experts, FlashInfer W4A16, CUDA expert LoRA, fixed-tree combine |
-| LoRA | — | — | — | ✅ All modules incl. experts, FP32 add with one rounding |
-| Training context parallel | ✅ CP4 | ✅ CP2, CP16 | ✅ CP2 | 🧪 CP2 (experimental: bitwise vs CP1 in microbenchmarks, no RL run yet) |
+| Dimension | DeepSeek-V4-Flash | DeepSeek-V4.1-Flash | Nemotron | Kimi-K3.1 | Qwen4-35B-A3B |
+|---|---|---|---|---|---|
+| Attention | Sparse MLA + indexer | Sparse MLA + indexer, sliding window | Mamba-2 (decode replays the prefill chunk math) + fixed-split attention | KDA linear attention (decode computes its row of the chunk-form expression from the chunk entry state) + sparse MLA with stable top-k | GDN linear attention (`C=64` chunk-aligned TensorCore prefill + partial-chunk decode replay) + QSA (NVFP4 KV, FP8 indexer, deterministic radix top-k) |
+| MoE | FP8, DeepGEMM, fixed-order sum | MXFP4 experts, MegaMoE, rank-ordered EP combine | NVFP4 (W4A16) experts, fixed slot order | MXFP4 experts, FlashInfer W4A16, CUDA expert LoRA, fixed-tree combine | BF16 256-expert top-8 (`trtllm_bf16_moe`, fixed-order Triton finalize) + fused `tcgen05` gated residuals + `/dev/shm` 41 GB N-gram table |
+| LoRA | — | — | — | ✅ All modules incl. experts, FP32 add with one rounding | Full-parameter (FP32 master weights) |
+| Training context parallel | ✅ CP4 | ✅ CP2, CP16 | ✅ CP2 | 🧪 CP2 (experimental: bitwise vs CP1 in microbenchmarks, no RL run yet) | — (TP1 rollout, FSDP2 DP4 trainer) |
 
 Data parallel > 1 needs a DeepEP / NIXL all-to-all
 backend on DeepSeek-V4-Flash; the default `allgather_reducescatter` breaks
@@ -82,16 +90,17 @@ invariance there.
 
 ### Hardware
 
-| Hardware | DeepSeek-V4-Flash | DeepSeek-V4.1-Flash | Nemotron | Kimi-K3.1 |
-|---|---|---|---|---|
-| NVIDIA GB200 | ✅ Validated | ✅ Validated | ✅ Validated | — |
-| NVIDIA GB300 | — | — | — | ✅ Validated |
-| NVIDIA H100 | ✅ Validated | — | — | — |
-| AMD MI355X | ✅ Validated | — | — | — |
+| Hardware | DeepSeek-V4-Flash | DeepSeek-V4.1-Flash | Nemotron | Kimi-K3.1 | Qwen4-35B-A3B |
+|---|---|---|---|---|---|
+| NVIDIA GB200 | ✅ Validated | ✅ Validated | ✅ Validated | — | ✅ Validated |
+| NVIDIA GB300 | — | — | — | ✅ Validated | — |
+| NVIDIA H100 | ✅ Validated | — | — | — | — |
+| AMD MI355X | ✅ Validated | — | — | — | — |
 
 - `—`: not verified yet.
 - GB200 runs: DeepSeek-V4-Flash 100 RL steps on 32 GPUs; DeepSeek-V4.1-Flash
-  every full-model run on 64 GPUs; Nemotron agentic RL on 8 nodes × 4 GPUs.
+  every full-model run on 64 GPUs; Nemotron agentic RL on 8 nodes × 4 GPUs;
+  Qwen4-35B-A3B DAPO-Math-17K on 2 nodes × 4 GPUs (4× mLite trainer + 4× vLLM TP1 rollout).
 - GB300 runs: Kimi-K3.1 100 RL steps on 4 nodes × 4 GPUs (rollout DP16/EP16,
   actor PP4×EP4); BI-on/off rollout comparison on 4 nodes (rollout 2 × TP8/EP8).
 - H100: DeepSeek-V4-Flash with the `--hardware h100` preset (8 nodes × 8, CP2).
@@ -107,6 +116,7 @@ invariance there.
 | DeepSeek-V4.1-Flash | [`vllm/deepseek-v4.1-flash`](../../tree/vllm/deepseek-v4.1-flash) ([changes](../../commit/vllm/deepseek-v4.1-flash)) | [`megatron/deepseek-v4.1-flash`](../../tree/megatron/deepseek-v4.1-flash) ([changes](../../commit/megatron/deepseek-v4.1-flash)) | [`verl/deepseek-v4.1-flash`](../../tree/verl/deepseek-v4.1-flash) ([changes](../../commit/verl/deepseek-v4.1-flash)) | — |
 | Nemotron | [`vllm/nemotron`](../../tree/vllm/nemotron) ([changes](../../commit/vllm/nemotron)) | [`megatron/nemotron`](../../tree/megatron/nemotron) ([changes](../../commit/megatron/nemotron)) | [`verl/nemotron`](../../tree/verl/nemotron) ([changes](../../commit/verl/nemotron)) | [`uni-agent/nemotron`](../../tree/uni-agent/nemotron) ([changes](../../commit/uni-agent/nemotron)) |
 | Kimi-K3.1 | [`vllm/kimi-k3.1`](../../tree/vllm/kimi-k3.1) | [`megatron/kimi-k3.1`](../../tree/megatron/kimi-k3.1) | [`verl/kimi-k3.1`](../../tree/verl/kimi-k3.1) | — |
+| Qwen4-35B-A3B | [`vllm/qwen4-35b-a3b`](../../tree/vllm/qwen4-35b-a3b) ([changes](../../commit/vllm/qwen4-35b-a3b)) | [`megatron/qwen4-35b-a3b`](../../tree/megatron/qwen4-35b-a3b) ([changes](../../commit/megatron/qwen4-35b-a3b)) | — | [`skyrl/qwen4-35b-a3b`](../../tree/skyrl/qwen4-35b-a3b) ([changes](../../commit/skyrl/qwen4-35b-a3b)) |
 
 Clone only the branch you need; code branches contain full framework trees:
 
